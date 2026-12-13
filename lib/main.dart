@@ -1,10 +1,33 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String userName = '';
 String userEmail = '';
 String userPassword = '';
 
-void main() {
+final storage = SharedPreferencesAsync();
+final List<Task> savedTasks = [];
+
+Future<void> saveData() async {
+  await storage.setString('taskora_data', jsonEncode({
+    'name': userName,
+    'email': userEmail,
+    'tasks': savedTasks.map((task) => task.toJson()).toList(),
+  }));
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final raw = await storage.getString('taskora_data');
+  if (raw != null) {
+    final data = jsonDecode(raw) as Map<String, dynamic>;
+    userName = data['name'] as String;
+    userEmail = data['email'] as String;
+    savedTasks.addAll((data['tasks'] as List).map(
+      (item) => Task.fromJson(item as Map<String, dynamic>),
+    ));
+  }
   runApp(const Taskora());
 }
 
@@ -30,7 +53,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final emailController = TextEditingController();
+  final emailController = TextEditingController(text: userEmail);
   final passwordController = TextEditingController();
   final formKey = GlobalKey<FormState>();
 
@@ -59,6 +82,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold),
                 ),
                 const Text('Plan. Prioritize. Achieve.'),
+                if (userEmail.isNotEmpty && userPassword.isEmpty)
+                  const Text('Saved profile found. Use Sign Up to set a temporary demo password again.'),
                 const SizedBox(height: 40),
 
                 TextFormField(
@@ -167,8 +192,8 @@ class SignupScreen extends StatefulWidget {
 class _SignupScreenState extends State<SignupScreen> {
   final formKey = GlobalKey<FormState>();
 
-  final nameController = TextEditingController();
-  final emailController = TextEditingController();
+  final nameController = TextEditingController(text: userName);
+  final emailController = TextEditingController(text: userEmail);
   final passwordController = TextEditingController();
 
   @override
@@ -254,11 +279,19 @@ class _SignupScreenState extends State<SignupScreen> {
                   width: double.infinity,
                   height: 50,
                   child: FilledButton(
-                    onPressed: () {
+                    onPressed: () async {
                       if (formKey.currentState!.validate()) {
+                        if (userEmail.isNotEmpty && emailController.text.trim() != userEmail) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Use the saved profile email on this device.')),
+                          );
+                          return;
+                        }
                         userName = nameController.text.trim();
                         userEmail = emailController.text.trim();
                         userPassword = passwordController.text;
+                        await saveData();
+                        if (!context.mounted) return;
 
                         Navigator.pop(context);
 
@@ -291,7 +324,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final List<Task> tasks = [];
+  final List<Task> tasks = savedTasks;
 
   // Add or edit a task
   Future<void> showTaskDialog({Task? task}) async {
@@ -344,7 +377,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
-                  onPressed: () {
+                  onPressed: () async {
                     if (controller.text.trim().isEmpty) {
                       return;
                     }
@@ -363,7 +396,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       }
                     });
 
-                    Navigator.pop(dialogContext);
+                    await saveData();
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
                   },
                   child: const Text('Save'),
                 ),
@@ -500,10 +534,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: ListTile(
                             leading: Checkbox(
                               value: task.isCompleted,
-                              onChanged: (value) {
+                              onChanged: (value) async {
                                 setState(() {
                                   task.isCompleted = value!;
                                 });
+                                await saveData();
                               },
                             ),
 
@@ -538,10 +573,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     Icons.delete_outline,
                                     color: Colors.red,
                                   ),
-                                  onPressed: () {
+                                  onPressed: () async {
                                     setState(() {
                                       tasks.removeAt(index);
                                     });
+                                    await saveData();
                                   },
                                 ),
                               ],
@@ -573,6 +609,18 @@ class Task {
   bool isCompleted;
 
   Task({required this.title, required this.priority, this.isCompleted = false});
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'priority': priority,
+    'isCompleted': isCompleted,
+  };
+
+  factory Task.fromJson(Map<String, dynamic> json) => Task(
+    title: json['title'] as String,
+    priority: json['priority'] as String,
+    isCompleted: json['isCompleted'] as bool,
+  );
 }
 //Profile screen
 
@@ -671,12 +719,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 width: double.infinity,
                 height: 50,
                 child: FilledButton(
-                  onPressed: () {
+                  onPressed: () async {
                     if (formKey.currentState!.validate()) {
                       setState(() {
                         userName = nameController.text.trim();
                         userEmail = emailController.text.trim();
                       });
+                      await saveData();
+                      if (!context.mounted) return;
 
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
